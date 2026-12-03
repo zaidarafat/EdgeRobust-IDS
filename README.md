@@ -26,13 +26,14 @@ The study asks whether compressing an IoT flow detector (quantisation, pruning, 
 ```bash
 pip install -r requirements.txt   # plus onnx and onnxruntime for scripts/int8_ort.py
 pytest -q tests                               # threat-model tests (needs data/nf_ton_iot_v2_unique.csv.gz)
-python scripts/dedup_full.py NF-ToN-IoT-v2.csv data/nf_ton_iot_v2_unique.csv.gz
+python scripts/dedup_full.py NF-ToN-IoT-v2.csv data/nf_ton_iot_v2_unique.csv.gz --order sorted
+python scripts/dedup_full.py NF-CSE-CIC-IDS2018-v2.csv data/nf_cse_cic_ids2018_v2_unique.csv.gz --order appearance
 python -m edgerobust.run_experiment --data data/nf_ton_iot_v2_unique.csv.gz --seeds 0 1 2 3 4 --out results/kaggle/main.jsonl
 python analysis/analyze_all.py .
 python analysis/make_figures.py .
 ```
 
-The datasets are available from their authors (University of Queensland NIDS datasets); they are not redistributed here.
+The datasets are available from their authors (University of Queensland NIDS datasets, https://staff.itee.uq.edu.au/marius/NIDS_datasets/, NetFlow V2 section); they are not redistributed here. The two commands above rebuild the paper's samples exactly (verified row by row: 309,995 and 270,299 flows). Everything in `analysis/` runs from the stored results in `results/` without the datasets.
 
 | Paper item | Produced by |
 |---|---|
