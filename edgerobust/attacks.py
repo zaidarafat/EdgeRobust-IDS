@@ -73,3 +73,31 @@ def blackbox(predict_fn, enc, x0, benign, rho, queries=200, seed=0):
 
 def evaded(predict_fn, enc, x0, u, benign, rho):
     return predict_fn(enc.transform(apply_controls(x0, u, rho))) == benign
+
+
+def make_adv(enc, frame, X, y, benign, rho, steps=10, lr=0.25, seed=0):
+    """Adversarial-training hook for models.train: replaces the malicious
+    rows of a batch by in-loop feasible adversarial versions (signed steps
+    in control space through the twin, then exact projection)."""
+    rng = np.random.default_rng(seed)
+
+    def adv(b, net):
+        out = torch.as_tensor(X[b]).clone()
+        mal = np.where(y[b] != benign)[0]
+        if len(mal) == 0:
+            return out
+        x0 = frame.iloc[b[mal]].reset_index(drop=True)
+        twin = TorchTwin(enc, x0, rho)
+        z = torch.tensor(_logit(rng.random((len(mal), N_CTRL))), dtype=torch.float32, requires_grad=True)
+        was = net.training; net.eval()
+        for _ in range(steps):
+            lg = net(twin(torch.sigmoid(z)))
+            other = lg.clone(); other[:, benign] = -1e9
+            loss = (other.max(1).values - lg[:, benign]).sum()
+            g, = torch.autograd.grad(loss, z)
+            z = (z - lr * g.sign()).detach().requires_grad_(True)
+        net.train(was)
+        u = torch.sigmoid(z).detach().numpy()
+        out[mal] = torch.as_tensor(enc.transform(apply_controls(x0, u, rho)))
+        return out
+    return adv

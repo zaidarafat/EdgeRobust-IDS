@@ -108,7 +108,7 @@ class QuantMLP(nn.Module):
     input (abits, None = float activations), calibrated on train data
     (min/max). fp16=True instead casts weights and activations to half."""
 
-    def __init__(self, net, X_cal, wbits=8, abits=8, fp16=False):
+    def __init__(self, net, X_cal, wbits=8, abits=8, fp16=False, pct=None):
         super().__init__()
         self.net, self.wbits, self.abits, self.fp16 = copy.deepcopy(net), wbits, abits, fp16
         self.lins = [m for m in self.net if isinstance(m, nn.Linear)]
@@ -131,7 +131,12 @@ class QuantMLP(nn.Module):
                 h.remove()
             qmax = 2 ** abits - 1
             for a in ins:
-                lo, hi = min(float(a.min()), 0.0), max(float(a.max()), 0.0)
+                if pct is None:
+                    lo, hi = float(a.min()), float(a.max())
+                else:                                  # percentile calibration, robust to outliers
+                    f = a.flatten()[torch.randperm(a.numel())[:1_000_000]]
+                    lo, hi = float(torch.quantile(f, 1 - pct)), float(torch.quantile(f, pct))
+                lo, hi = min(lo, 0.0), max(hi, 0.0)
                 s = max(hi - lo, 1e-8) / qmax
                 self.act.append((s, round(-lo / s), 0, qmax))
 
@@ -146,6 +151,37 @@ class QuantMLP(nn.Module):
                 i += 1
             x = m(x)
         return x.half().float() if self.fp16 else x
+
+
+class _QATNet(nn.Module):
+    """Fake-quantised training graph: per-channel weight quantisation and the
+    fixed activation ranges of a calibrated QuantMLP, rounding by STE."""
+
+    def __init__(self, q):
+        super().__init__()
+        self.net, self.act, self.wbits = q.net, q.act, q.wbits
+
+    def forward(self, x):
+        i, qm = 0, 2 ** (self.wbits - 1) - 1
+        for m in self.net:
+            if isinstance(m, nn.Linear):
+                x = _fq(x, *self.act[i])
+                s = m.weight.abs().amax(1, keepdim=True).clamp(min=1e-8).detach() / qm
+                x = F.linear(x, torch.clamp(_RoundSTE.apply(m.weight / s), -qm, qm) * s, m.bias)
+                i += 1
+            else:
+                x = m(x)
+        return x
+
+
+def qat(net, X, y, n_cls, wbits=8, abits=8, epochs=5, seed=0):
+    """Quantisation-aware fine-tuning from the float model, then PTQ of the
+    result with the same activation ranges (integer-exact)."""
+    q = QuantMLP(net, X[:20000], wbits, abits, pct=0.9999)
+    train(_QATNet(q), X, y, n_cls, epochs=epochs, lr=1e-4, seed=seed)
+    q2 = QuantMLP(q.net, X[:20000], wbits, abits, pct=0.9999)
+    q2.act = q.act
+    return q2
 
 
 # ---------------- cost metrics -----------------
@@ -183,16 +219,11 @@ def _latency(fn, X, reps=200):
 
 
 def tree_cost(model, X):
-    buf = io.BytesIO()
     import pickle
     if hasattr(model, "get_booster"):
-        raw = model.get_booster().save_raw("ubj")
-        kb = len(raw) / 1024
-        nodes = sum(t.count('"split_indices"') for t in [])  # placeholder (not used)
-        fn = lambda a: model.predict(a)
+        kb = len(model.get_booster().save_raw("ubj")) / 1024
     else:
-        pickle.dump(model, buf); kb = len(buf.getvalue()) / 1024
-        fn = lambda a: model.predict(a)
+        kb = len(pickle.dumps(model)) / 1024
     out = {"size_kb": kb}
-    out.update(_latency(fn, X, reps=50))
+    out.update(_latency(lambda a: model.predict(a), X, reps=50))
     return out
