@@ -16,7 +16,7 @@ from edgerobust.attacks import blackbox, cpgd, evaded
 
 SEED, RHO, PER_CLASS = 0, 0.5, 300
 t0 = time.time()
-d, info = dedup(load("data/nf_ton_iot_v2_sample.csv.gz"))
+d, info = dedup(load(sys.argv[1] if len(sys.argv) > 1 else "data/nf_ton_iot_v2_unique.csv.gz"))
 print(info, flush=True)
 S = split(d, SEED)
 enc = Encoder().fit(S["train"])
@@ -79,5 +79,5 @@ for nm, kw in [("XGB 300/d8", dict(n_estimators=300, max_depth=8)), ("XGB 50/d6"
 dt = DecisionTreeClassifier(max_depth=12, class_weight="balanced", random_state=SEED).fit(Xtr, ytr)
 evaluate("DT d12", "trees", dt.predict, cost=M.tree_cost(dt, Xtr), src_u=u_src)
 
-json.dump(rows, open("results/pilot_seed0.json", "w"), indent=1, default=float)
+json.dump(rows, open(sys.argv[2] if len(sys.argv) > 2 else "results/pilot_unique_seed0.json", "w"), indent=1, default=float)
 print("done", f"{time.time()-t0:.0f}s")
