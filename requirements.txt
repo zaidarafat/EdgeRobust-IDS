@@ -6,3 +6,5 @@ xgboost
 scikit-learn
 matplotlib
 pytest
+onnx
+onnxruntime
