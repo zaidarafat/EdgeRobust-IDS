@@ -92,7 +92,7 @@ def run(data, seed, rhos, out, per_class=300, epochs=15, queries=200, smoke=Fals
         cur, vb = [], X["val"][y["val"] == BEN]
         for name, fam, parent, fn, obj, cost in models:
             lgf = M.logits_fn(obj)
-            t = float(np.quantile(M.benign_margin(lgf(vb), BEN), fpr))
+            t = M.safe_quantile(M.benign_margin(lgf(vb), BEN), fpr)
             if is_net(obj):
                 w = M.OffsetNet(obj, BEN, t)
                 cur.append((name, fam, parent, nnp(w), w, cost))

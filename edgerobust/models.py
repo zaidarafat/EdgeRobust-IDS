@@ -245,6 +245,12 @@ def benign_margin(L, ben):
     return L[:, ben] - np.delete(L, ben, 1).max(1)
 
 
+def safe_quantile(m, q):
+    """Threshold from finite margins only (half precision can overflow on out-of-range inputs)."""
+    m = m[np.isfinite(m)]
+    return float(np.quantile(m, q))
+
+
 class OffsetNet(nn.Module):
     """Shifts the benign logit by -t: argmax then says BENIGN iff margin >= t."""
 

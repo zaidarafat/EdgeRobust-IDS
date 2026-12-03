@@ -42,7 +42,12 @@ def dedup(d):
 
 
 class Encoder:
-    """flow frame -> float32 matrix. Fitted standardisation on the train split."""
+    """flow frame -> float32 matrix. Fitted standardisation on the train split.
+    clip_z (default None, as in the reported runs) bounds standardised values; use e.g. 50
+    in deployment: a feature constant in training otherwise maps unseen values to ~1e6."""
+
+    def __init__(self, clip_z=None):
+        self.clip_z = clip_z
 
     def fit(self, d):
         self.cols = flow_columns(d)
@@ -59,7 +64,10 @@ class Encoder:
         return np.hstack([num] + bits).astype(np.float64)
 
     def transform(self, d):
-        return ((self._raw(d) - self.mu) / self.sd).astype(np.float32)
+        z = (self._raw(d) - self.mu) / self.sd
+        if self.clip_z is not None:
+            z = np.clip(z, -self.clip_z, self.clip_z)
+        return z.astype(np.float32)
 
 
 def split(d, seed, frac=(0.6, 0.2, 0.2)):
