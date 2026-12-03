@@ -4,7 +4,7 @@ from edgerobust import constraints as C
 
 @pytest.fixture(scope="module")
 def data():
-    d = load("data/nf_ton_iot_v2_sample.csv.gz")
+    d = load("data/nf_ton_iot_v2_unique.csv.gz")
     d, _ = dedup(d)
     x0 = d.groupby("Attack").head(300).reset_index(drop=True)
     return x0, Encoder().fit(d.sample(20000, random_state=0))
