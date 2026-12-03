@@ -227,3 +227,39 @@ def tree_cost(model, X):
     out = {"size_kb": kb}
     out.update(_latency(lambda a: model.predict(a), X, reps=50))
     return out
+
+
+# ---------------- operating points -----------------
+def logits_fn(obj):
+    """Encoded matrix -> class scores: logits for nets, log-probabilities for trees."""
+    if isinstance(obj, nn.Module):
+        @torch.no_grad()
+        def f(A, bs=8192):
+            obj.eval()
+            return np.concatenate([obj(torch.as_tensor(A[i:i + bs])).numpy() for i in range(0, len(A), bs)])
+        return f
+    return lambda A: np.log(obj.predict_proba(A) + 1e-12)
+
+
+def benign_margin(L, ben):
+    return L[:, ben] - np.delete(L, ben, 1).max(1)
+
+
+class OffsetNet(nn.Module):
+    """Shifts the benign logit by -t: argmax then says BENIGN iff margin >= t."""
+
+    def __init__(self, net, ben, t):
+        super().__init__()
+        self.net, self.ben, self.t = net, ben, t
+
+    def forward(self, x):
+        out = self.net(x).clone()
+        out[:, self.ben] = out[:, self.ben] - self.t
+        return out
+
+
+def offset_predict(lgf, ben, t):
+    def f(A):
+        L = lgf(A).copy(); L[:, ben] -= t
+        return L.argmax(1)
+    return f

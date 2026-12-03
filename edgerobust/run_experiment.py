@@ -20,7 +20,7 @@ from .attacks import blackbox, cpgd, evaded, make_adv
 from .features import Encoder, dedup, load, split
 
 
-def run(data, seed, rhos, out, per_class=300, epochs=15, queries=200, smoke=False, threads=None):
+def run(data, seed, rhos, out, per_class=300, epochs=15, queries=200, smoke=False, threads=None, fprs=None):
     if threads:
         torch.set_num_threads(threads)
     t0 = time.time()
@@ -75,19 +75,41 @@ def run(data, seed, rhos, out, per_class=300, epochs=15, queries=200, smoke=Fals
     for nm, n, dep, lr in [("XGB 300/d8", 300, 8, 0.1), ("XGB 100/d6", 100, 6, 0.1), ("XGB 30/d4", 30, 4, 0.2), ("XGB 10/d3", 10, 3, 0.3)]:
         m = xgb.XGBClassifier(n_estimators=n, max_depth=dep, learning_rate=lr, tree_method="hist",
                               n_jobs=threads or 2, random_state=seed).fit(Xtr, ytr, sample_weight=sw)
-        models.append((nm, "trees", None if n == 300 else "XGB 300/d8", m.predict, None, M.tree_cost(m, Xtr)))
+        models.append((nm, "trees", None if n == 300 else "XGB 300/d8", m.predict, m, M.tree_cost(m, Xtr)))
     for dep in (12, 6):
         m = DecisionTreeClassifier(max_depth=dep, class_weight="balanced", random_state=seed).fit(Xtr, ytr)
-        models.append((f"DT d{dep}", "trees", "XGB 300/d8", m.predict, None, M.tree_cost(m, Xtr)))
+        models.append((f"DT d{dep}", "trees", "XGB 300/d8", m.predict, m, M.tree_cost(m, Xtr)))
     log(f"{len(models)} models trained")
 
-    for rho in rhos:
-        src = {"MLP": cpgd(full, enc, xa, BEN, rho, seed=seed + 1), "AT MLP": cpgd(at, enc, xa, BEN, rho, seed=seed + 1)}
-        for name, fam, parent, fn, net, cost in models:
+    is_net = lambda o: isinstance(o, torch.nn.Module)
+    ops = [None] if not fprs else list(fprs)
+    for fpr in ops:
+      if fpr is None:
+        cur = models
+      else:
+        # operating point: BENIGN iff logit margin (benign - best attack) >= t, with t set on
+        # validation benign flows so that a fraction `fpr` of them is flagged as attacks
+        cur, vb = [], X["val"][y["val"] == BEN]
+        for name, fam, parent, fn, obj, cost in models:
+            lgf = M.logits_fn(obj)
+            t = float(np.quantile(M.benign_margin(lgf(vb), BEN), fpr))
+            if is_net(obj):
+                w = M.OffsetNet(obj, BEN, t)
+                cur.append((name, fam, parent, nnp(w), w, cost))
+            else:
+                cur.append((name, fam, parent, M.offset_predict(lgf, BEN, t), None, cost))
+        net_of = {n: o for n, _, _, _, o, _ in cur}
+        full_w, at_w = net_of["MLP"], net_of["AT MLP"]
+      for rho in rhos:
+        sf, sa = (full, at) if fpr is None else (full_w, at_w)
+        src = {"MLP": cpgd(sf, enc, xa, BEN, rho, seed=seed + 1), "AT MLP": cpgd(sa, enc, xa, BEN, rho, seed=seed + 1)}
+        for name, fam, parent, fn, net, cost in cur:
+            if net is not None and not is_net(net):
+                net = None
             yp = fn(X["test"])
             det0 = fn(enc.transform(xa)) != BEN
             worst = ~det0
-            r = {"seed": seed, "rho": rho, "model": name, "family": fam, "parent": parent,
+            r = {"seed": seed, "rho": rho, "op_fpr": fpr, "model": name, "family": fam, "parent": parent,
                  "macro_f1": f1_score(y["test"], yp, average="macro"),
                  "benign_fpr": float((yp[y["test"] == BEN] != BEN).mean()),
                  "clean_det": float(det0.mean())}
@@ -104,7 +126,7 @@ def run(data, seed, rhos, out, per_class=300, epochs=15, queries=200, smoke=Fals
                                           "robust": float(1 - worst[ya == c].mean())} for c in np.unique(ya)}
             r.update(cost)
             fh.write(json.dumps(r) + "\n"); fh.flush()
-        log(f"rho {rho} done")
+        log(f"fpr {fpr} rho {rho} done")
     fh.close()
 
 
@@ -116,9 +138,11 @@ if __name__ == "__main__":
     ap.add_argument("--out", required=True)
     ap.add_argument("--threads", type=int, default=None)
     ap.add_argument("--smoke", action="store_true")
+    ap.add_argument("--fprs", type=float, nargs="*", default=None,
+                    help="benign false-positive rates of the operating points (default: argmax rule)")
     a = ap.parse_args()
     for s in a.seeds:
         if a.smoke:
-            run(a.data, s, a.rhos, a.out, per_class=60, epochs=3, queries=30, smoke=True, threads=a.threads)
+            run(a.data, s, a.rhos, a.out, per_class=60, epochs=3, queries=30, smoke=True, threads=a.threads, fprs=a.fprs)
         else:
-            run(a.data, s, a.rhos, a.out, threads=a.threads)
+            run(a.data, s, a.rhos, a.out, threads=a.threads, fprs=a.fprs)
