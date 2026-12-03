@@ -82,7 +82,7 @@ def run(data, seed, rhos, out, per_class=300, epochs=15, queries=200, smoke=Fals
     log(f"{len(models)} models trained")
 
     is_net = lambda o: isinstance(o, torch.nn.Module)
-    ops = [None] if not fprs else list(fprs)
+    ops = [None] if not fprs else [None if f < 0 else f for f in fprs]   # -1 = plain argmax rule
     for fpr in ops:
       if fpr is None:
         cur = models
@@ -139,7 +139,7 @@ if __name__ == "__main__":
     ap.add_argument("--threads", type=int, default=None)
     ap.add_argument("--smoke", action="store_true")
     ap.add_argument("--fprs", type=float, nargs="*", default=None,
-                    help="benign false-positive rates of the operating points (default: argmax rule)")
+                    help="benign false-positive rates of the operating points; -1 = argmax rule (default)")
     a = ap.parse_args()
     for s in a.seeds:
         if a.smoke:
